@@ -97,13 +97,13 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
             background = rounded(panel, 20); setPadding(dp(5), dp(5), dp(5), dp(5))
         }
-        listOf("Chat", "Tools", "Settings").forEach { tab ->
+        listOf("Chat", "Settings").forEach { tab ->
             val b = TextView(this).apply {
                 text = tab; gravity = Gravity.CENTER; textSize = 13f; setTypeface(null, Typeface.BOLD)
                 setTextColor(if (tab == currentTab) ink else muted)
                 background = if (tab == currentTab) rounded(accent, 15) else rounded(Color.TRANSPARENT, 15)
                 setPadding(dp(12), dp(12), dp(12), dp(12))
-                setOnClickListener { currentTab = tab; when(tab) { "Chat" -> showChat(); "Tools" -> showTools(); else -> showSettings() }; refreshNav(this@apply.parent as LinearLayout, tab) }
+                setOnClickListener { currentTab = tab; when(tab) { "Chat" -> showChat(); else -> showSettings() }; refreshNav(this@apply.parent as LinearLayout, tab) }
             }
             nav.addView(b, LinearLayout.LayoutParams(0, dp(44), 1f).apply { marginEnd = dp(4) })
         }
@@ -130,7 +130,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         content.addView(welcome, LinearLayout.LayoutParams(-1, -2))
         val quick = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
         val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, dp(10)) }
-        listOf("What can you do?", "Tell me the time", "Open settings", "Save a note").forEach { prompt ->
+        listOf("What can you help me understand?", "Explain something simply", "Let’s brainstorm ideas").forEach { prompt ->
             val chip = TextView(this).apply {
                 text = prompt; textSize = 12f; setTextColor(ink); background = rounded(panel, 18)
                 setPadding(dp(14), dp(10), dp(14), dp(10)); isClickable = true; isFocusable = true
@@ -293,6 +293,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     connection.disconnect()
                     if (!part.renameTo(file)) throw IllegalStateException("Could not save downloaded model")
                 }
+                modelLoading = false
                 loadAiModel(file)
             } catch (error: Exception) {
                 status.text = "●  MODEL DOWNLOAD FAILED"
