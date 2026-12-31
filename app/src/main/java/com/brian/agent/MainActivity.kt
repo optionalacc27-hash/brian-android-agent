@@ -15,9 +15,11 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.Settings
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
+import org.vosk.Model
+import org.vosk.Recognizer
+import org.vosk.android.RecognitionListener
+import org.vosk.android.SpeechService
+import org.vosk.android.StorageService
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
@@ -32,7 +34,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Brian Alpha 0.4: native, offline-first Android assistant. No WebView or API key gate. */
-class MainActivity : Activity(), TextToSpeech.OnInitListener {
+class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListener {
     private val navy = Color.rgb(13, 20, 39)
     private val panel = Color.rgb(25, 35, 59)
     private val accent = Color.rgb(119, 142, 255)
@@ -44,7 +46,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private lateinit var chatList: LinearLayout
     private lateinit var input: EditText
     private var tts: TextToSpeech? = null
-    private var recognizer: SpeechRecognizer? = null
+    private var voskModel: Model? = null
+    private var speechService: SpeechService? = null
+    private var voiceLoading = false
     private var voiceReplies = true
     private var currentTab = "Chat"
     private val prefs by lazy { getSharedPreferences("brian_local", MODE_PRIVATE) }
@@ -54,6 +58,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         window.statusBarColor = navy
         window.navigationBarColor = navy
         tts = TextToSpeech(this, this)
+        org.vosk.LibVosk.setLogLevel(org.vosk.LogLevel.WARN)
         buildShell()
         showChat()
         if (prefs.getString("history", "").isNullOrBlank()) {
@@ -112,22 +117,35 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun clearContent() { content.removeAllViews() }
     private fun showChat() {
         clearContent()
-        val intro = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = rounded(panel); setPadding(dp(14), dp(12), dp(14), dp(12)) }
-        intro.addView(label("LOCAL BRAIN", 11f, accent, true))
-        intro.addView(label("Ask me anything I can do on this phone.", 14f, ink))
-        content.addView(intro, LinearLayout.LayoutParams(-1, -2))
+        val welcome = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = rounded(Color.rgb(35, 49, 83), 24); setPadding(dp(18), dp(18), dp(18), dp(18)) }
+        welcome.addView(label("YOUR PERSONAL AI COMPANION", 10f, Color.rgb(174, 190, 255), true))
+        welcome.addView(label("Hey, I'm Brian.", 25f, ink, true))
+        welcome.addView(label("Talk naturally. I'll listen, understand, and help you get things done.", 13f, muted))
+        content.addView(welcome, LinearLayout.LayoutParams(-1, -2))
+        val quick = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val chips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(12), 0, dp(10)) }
+        listOf("What can you do?", "Tell me the time", "Open settings", "Save a note").forEach { prompt ->
+            val chip = TextView(this).apply {
+                text = prompt; textSize = 12f; setTextColor(ink); background = rounded(panel, 18)
+                setPadding(dp(14), dp(10), dp(14), dp(10)); isClickable = true; isFocusable = true
+                setOnClickListener { if (::input.isInitialized) { input.setText(prompt); sendMessage() } }
+            }
+            chips.addView(chip, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
+        }
+        quick.addView(chips)
+        content.addView(quick, LinearLayout.LayoutParams(-1, -2))
         val scroll = ScrollView(this).apply { isFillViewport = true }
         chatList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(2), dp(10), dp(2), dp(10)) }
         scroll.addView(chatList)
         content.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        val composer = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; orientation = LinearLayout.HORIZONTAL }
+        val composer = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; orientation = LinearLayout.HORIZONTAL; background = rounded(panel, 22); setPadding(dp(5), dp(4), dp(5), dp(4)) }
         input = EditText(this).apply {
             hint = "Message Brian…"; setHintTextColor(muted); setTextColor(ink); textSize = 15f
             setSingleLine(true); imeOptions = EditorInfo.IME_ACTION_SEND
-            setPadding(dp(14), dp(12), dp(10), dp(12)); background = rounded(panel)
+            setPadding(dp(14), dp(12), dp(10), dp(12)); background = rounded(Color.TRANSPARENT)
             setOnEditorActionListener { _, action, _ -> if (action == EditorInfo.IME_ACTION_SEND) { sendMessage(); true } else false }
         }
-        val mic = actionButton("mic", accent) { startListening() }
+        val mic = actionButton("🎙", accent) { startListening() }
         val send = actionButton("➤", Color.rgb(75, 101, 220)) { sendMessage() }
         composer.addView(input, LinearLayout.LayoutParams(0, dp(52), 1f))
         composer.addView(mic, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
@@ -303,35 +321,63 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     private fun startListening() {
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 41)
-            Toast.makeText(this, "Allow microphone access, then tap the mic again.", Toast.LENGTH_LONG).show()
+        if (speechService != null) {
+            speechService?.stop()
+            speechService?.shutdown()
+            speechService = null
+            status.text = "●  OFFLINE VOICE  ·  READY"
             return
         }
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) { status.text = "Speech service unavailable"; Toast.makeText(this, "Speech recognition isn't available", Toast.LENGTH_SHORT).show(); return }
-        recognizer?.destroy()
-        recognizer = SpeechRecognizer.createSpeechRecognizer(this).also { sr ->
-            sr.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) { status.text = "●  LISTENING" }
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() { status.text = "●  PROCESSING" }
-                override fun onError(error: Int) { status.text = "●  OFFLINE MODE  ·  READY"; Toast.makeText(this@MainActivity, "Didn't catch that. Try again.", Toast.LENGTH_SHORT).show() }
-                override fun onResults(results: Bundle?) {
-                    val words = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                    status.text = "●  OFFLINE MODE  ·  READY"
-                    if (words.isNotBlank()) respond(words)
-                }
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-            sr.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
-                putExtra(RecognizerIntent.EXTRA_PROMPT, "Talk to Brian")
-            })
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 41)
+            return
         }
+        if (voskModel != null) { beginVoskListening(); return }
+        if (voiceLoading) { Toast.makeText(this, "Preparing the offline English voice model…", Toast.LENGTH_SHORT).show(); return }
+        voiceLoading = true
+        status.text = "●  PREPARING OFFLINE VOICE MODEL"
+        StorageService.unpack(this, "model-en-us", "model-en-us",
+            { model -> runOnUiThread { voskModel = model; voiceLoading = false; beginVoskListening() } },
+            { error -> runOnUiThread { voiceLoading = false; status.text = "●  VOICE MODEL ERROR"; Toast.makeText(this, "Could not load English voice model: " + error.message, Toast.LENGTH_LONG).show() } }
+        )
+    }
+
+    private fun beginVoskListening() {
+        try {
+            val rec = Recognizer(voskModel, 16000.0f)
+            speechService = SpeechService(rec, 16000.0f).also { it.startListening(this) }
+            status.text = "●  LISTENING · ENGLISH · OFFLINE"
+        } catch (error: Exception) {
+            status.text = "●  OFFLINE VOICE  ·  READY"
+            Toast.makeText(this, "Voice could not start: " + error.message, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    override fun onResult(hypothesis: String) {}
+    override fun onPartialResult(hypothesis: String) {
+        val words = try { JSONObject(hypothesis).optString("partial") } catch (_: Exception) { "" }
+        if (words.isNotBlank()) status.text = "●  HEARING: " + words.take(42)
+    }
+    override fun onFinalResult(hypothesis: String) {
+        val words = try { JSONObject(hypothesis).optString("text") } catch (_: Exception) { "" }
+        speechService?.stop()
+        speechService?.shutdown()
+        speechService = null
+        status.text = "●  OFFLINE VOICE  ·  READY"
+        if (words.isNotBlank()) respond(words)
+        else Toast.makeText(this, "I didn't catch that. Tap the microphone and try again.", Toast.LENGTH_SHORT).show()
+    }
+    override fun onError(exception: Exception) {
+        speechService?.shutdown()
+        speechService = null
+        status.text = "●  OFFLINE VOICE  ·  READY"
+        Toast.makeText(this, "Voice recognition error: " + exception.message, Toast.LENGTH_LONG).show()
+    }
+    override fun onTimeout() {
+        speechService?.stop()
+        speechService?.shutdown()
+        speechService = null
+        status.text = "●  OFFLINE VOICE  ·  READY"
     }
 
     private fun showTools() {
@@ -401,7 +447,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val clear = settingCard("Clear conversation", "Remove saved chat history from this device.")
         clear.setOnClickListener { prefs.edit().remove("history").apply(); Toast.makeText(this, "Conversation cleared", Toast.LENGTH_SHORT).show(); currentTab = "Chat"; showChat() }
         content.addView(clear, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        val about = settingCard("About Brian", "Alpha 0.4 · Native Android UI\nOffline-first · No API key needed\nA lightweight command-based baseline, not a full LLM.")
+        val about = settingCard("About Brian", "Alpha 0.6 · Native Android UI\nOffline English speech recognition (Vosk)\nSpoken replies use Android Text-to-Speech.")
         content.addView(about, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
     }
 
@@ -411,5 +457,5 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     }
 
     override fun onInit(code: Int) { if (code == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault() }
-    override fun onDestroy() { recognizer?.destroy(); tts?.shutdown(); super.onDestroy() }
+    override fun onDestroy() { speechService?.stop(); speechService?.shutdown(); voskModel?.close(); tts?.shutdown(); super.onDestroy() }
 }
