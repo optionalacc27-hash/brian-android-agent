@@ -2,19 +2,10 @@ package com.brian.agent
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
-import android.content.Intent
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.os.BatteryManager
-import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
 import android.os.Bundle
-import android.provider.AlarmClock
-import android.provider.Settings
 import dev.ffmpegkit.llama.Llama
 import dev.ffmpegkit.llama.LlamaConfig
 import dev.ffmpegkit.llama.LlamaModel
@@ -39,7 +30,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Brian Alpha 0.4: native, offline-first Android assistant. No WebView or API key gate. */
+/** Brian Alpha 0.7: native Android chat with on-device conversational AI. */
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val navy = Color.rgb(13, 20, 39)
     private val panel = Color.rgb(25, 35, 59)
@@ -222,7 +213,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             try {
                 val history = withContext(Dispatchers.IO) {
                     val items = try { JSONArray(prefs.getString("history", "[]")) } catch (_: Exception) { JSONArray() }
-                    val from = maxOf(0, items.length() - 10)
+                    val from = maxOf(0, items.length() - 6)
                     buildString {
                         for (i in from until items.length()) {
                             val item = items.optJSONObject(i) ?: continue
@@ -323,134 +314,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 modelLoading = false
             }
         }
-    }
-
-    private fun saveNote(note: String): String {
-        if (note.isBlank()) return "Tell me what you want me to save."
-        val notes = try { JSONArray(prefs.getString("notes", "[]")) } catch (_: Exception) { JSONArray() }
-        notes.put(JSONObject().put("text", note).put("savedAt", System.currentTimeMillis()))
-        while (notes.length() > 100) notes.remove(0)
-        prefs.edit().putString("notes", notes.toString()).putString("last_note", note).apply()
-        return "Saved note #${notes.length()}. You can say “notes” to view all saved notes."
-    }
-
-    private fun listNotes(): String {
-        val notes = try { JSONArray(prefs.getString("notes", "[]")) } catch (_: Exception) { JSONArray() }
-        if (notes.length() == 0) return "You haven't saved any notes yet. Say “note buy groceries” to save one."
-        return buildString {
-            append("Your saved notes (latest first):")
-            for (i in notes.length() - 1 downTo maxOf(0, notes.length() - 12)) {
-                append("\\n").append(notes.length() - i).append(". ").append(notes.optJSONObject(i)?.optString("text").orEmpty())
-            }
-        }
-    }
-
-    private fun copyLatestNote(): String {
-        val note = prefs.getString("last_note", null) ?: return "There isn't a note to copy yet."
-        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("Brian note", note))
-        return "Copied your latest note to the clipboard."
-    }
-
-    private fun shareLatestNote(): String {
-        val note = prefs.getString("last_note", null) ?: return "There isn't a note to share yet."
-        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, note)
-        return launch(Intent.createChooser(share, "Share note"), "Opening the Android share sheet.")
-    }
-
-    private fun batterySummary(): String {
-        val manager = getSystemService(BATTERY_SERVICE) as BatteryManager
-        val level = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
-        val statusIntent = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-        val plugged = statusIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
-        val charging = if (plugged != 0) "and the phone is connected to power" else "and the phone is not charging"
-        return if (level in 0..100) "Battery is at $level% $charging." else "Open Android Settings → Battery to check battery details."
-    }
-
-    private fun openInstalledApp(name: String): String {
-        if (name.isBlank()) return "Tell me the app name, for example: open app YouTube."
-        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val matches = packageManager.queryIntentActivities(intent, 0)
-        val match = matches.firstOrNull { it.loadLabel(packageManager).toString().equals(name, true) }
-            ?: matches.firstOrNull { it.loadLabel(packageManager).toString().contains(name, true) }
-        val launchIntent = match?.activityInfo?.let { packageManager.getLaunchIntentForPackage(it.packageName) }
-            ?: return "I couldn't find an installed app matching “$name”. Check the spelling or open it from your app drawer."
-        return launch(launchIntent, "Opening ${match.loadLabel(packageManager)}.")
-    }
-
-    private fun calculate(expr: String): String? {
-        if (expr.isBlank() || expr.length > 80 || !expr.matches(Regex("[0-9+*/(). %\\-]+"))) return null
-        return try {
-            val parser = ArithmeticParser(expr)
-            val value = parser.parse()
-            if (!value.isFinite()) "That calculation is not finite." else "= " + String.format(Locale.getDefault(), "%.6f", value).trimEnd('0').trimEnd('.')
-        } catch (_: Exception) { null }
-    }
-
-    private class ArithmeticParser(private val s: String) {
-        private var p = 0
-        fun parse(): Double { val v = sum(); skip(); require(p == s.length); return v }
-        private fun skip() { while (p < s.length && s[p].isWhitespace()) p++ }
-        private fun eat(c: Char): Boolean { skip(); if (p < s.length && s[p] == c) { p++; return true }; return false }
-        private fun sum(): Double { var v = product(); while (true) { if (eat('+')) v += product() else if (eat('-')) v -= product() else return v } }
-        private fun product(): Double { var v = atom(); while (true) { if (eat('*')) v *= atom() else if (eat('/')) { val d = atom(); require(d != 0.0); v /= d } else return v } }
-        private fun atom(): Double { if (eat('+')) return atom(); if (eat('-')) return -atom(); if (eat('(')) { val v = sum(); require(eat(')')); return v }; skip(); val start = p; while (p < s.length && (s[p].isDigit() || s[p] == '.')) p++; require(start < p); return s.substring(start, p).toDouble() }
-    }
-
-    private fun launch(intent: Intent, message: String): String {
-        return try { startActivity(intent); message } catch (_: Exception) { "That action isn't available on this phone." }
-    }
-
-    private fun showTools() {
-        clearContent()
-        content.addView(label("QUICK ACTIONS", 12f, accent, true))
-        content.addView(label("Things Brian can do on your phone", 21f, ink, true))
-        val grid = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val actions = listOf(
-            Triple("Clock & date", "Get the current time and date", "time"),
-            Triple("Calculator", "Calculate a quick expression", "calc"),
-            Triple("Wi-Fi settings", "Manage wireless connections", "wifi"),
-            Triple("Bluetooth", "Manage paired devices", "bluetooth"),
-            Triple("Camera", "Open the camera app", "camera"),
-            Triple("Phone dialer", "Open the dial pad", "phone"),
-            Triple("Set an alarm", "Create an alarm on this device", "alarm"),
-            Triple("Quick note", "Save a note locally", "note"),
-            Triple("My notes", "Browse saved notes", "notes"),
-            Triple("Installed apps", "Launch an app by name", "apps"),
-            Triple("Battery status", "Check battery percentage", "battery"),
-            Triple("Share latest note", "Send a saved note to another app", "share")
-        )
-        actions.chunked(2).forEach { pair ->
-            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-            pair.forEach { item ->
-                val card = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = rounded(panel); setPadding(dp(13), dp(13), dp(13), dp(13)); isClickable = true; isFocusable = true
-                    addView(label(item.first, 15f, ink, true)); addView(label(item.second, 12f, muted))
-                    setOnClickListener { when(item.third) {
-                        "time" -> { currentTab = "Chat"; showChat(); respond("what time is it") }
-                        "calc" -> askInput("Calculator", "Enter an expression, e.g. 18 * (3 + 2)") { respond("calculate $it") }
-                        "wifi" -> respond("open wifi settings")
-                        "bluetooth" -> respond("open bluetooth settings")
-                        "camera" -> respond("open camera")
-                        "phone" -> respond("open dialer")
-                        "alarm" -> askInput("Set alarm", "Enter hour (0–23), e.g. 7") { respond("set alarm for $it") }
-                        "note" -> askInput("Quick note", "What should I save?") { respond("note $it") }
-                        "notes" -> { currentTab = "Chat"; showChat(); respond("notes") }
-                        "apps" -> askInput("Open installed app", "Enter the app name") { respond("open app $it") }
-                        "battery" -> { currentTab = "Chat"; showChat(); respond("battery") }
-                        "share" -> { currentTab = "Chat"; showChat(); respond("share note") }
-                    } }
-                }
-                row.addView(card, LinearLayout.LayoutParams(0, dp(112), 1f).apply { marginEnd = dp(8); bottomMargin = dp(8) })
-            }
-            grid.addView(row)
-        }
-        content.addView(grid)
-        content.addView(label("Actions that need internet, permissions or unavailable system apps may not work offline.", 12f, muted))
-    }
-
-    private fun askInput(title: String, hintText: String, done: (String) -> Unit) {
-        val field = EditText(this).apply { hint = hintText; setTextColor(Color.BLACK) }
-        AlertDialog.Builder(this).setTitle(title).setView(field).setNegativeButton("Cancel", null).setPositiveButton("Continue") { _, _ -> val v = field.text.toString().trim(); if (v.isNotBlank()) { currentTab = "Chat"; showChat(); respond(v) } }.show()
     }
 
     private fun showSettings() {
