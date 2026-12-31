@@ -1,15 +1,16 @@
 # Brian — Offline-first Android Assistant
 
-Brian Alpha 0.4 is a native Android app built with Kotlin and Android's standard UI widgets. It does not use a WebView and does not require an API key to start.
+Brian Alpha 0.5 is a native Android app built with Kotlin and Android's standard UI widgets. It does not use a WebView and does not require an API key to start.
 
 ## Offline baseline
 - Local greeting and assistant/help responses
 - Current time and date
 - Basic arithmetic with parentheses
-- Quick notes saved on-device
-- Launch Android Settings, Wi-Fi, Bluetooth, camera and phone dialer
+- Up to 100 quick notes saved on-device, with note listing, copy and share actions
+- Launch Android Settings, Wi-Fi, Bluetooth, camera, phone dialer, and installed apps by name
 - Open the system alarm screen
 - Chat history stored locally on the device
+- Battery percentage and charging-state summary
 - Optional Android speech recognition and text-to-speech
 
 ## Important limitations
