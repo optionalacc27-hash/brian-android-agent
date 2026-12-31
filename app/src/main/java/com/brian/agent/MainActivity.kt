@@ -11,6 +11,9 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.BatteryManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import dev.ffmpegkit.llama.Llama
 import dev.ffmpegkit.llama.LlamaConfig
 import dev.ffmpegkit.llama.LlamaModel
@@ -63,7 +66,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         tts = TextToSpeech(this, this)
         buildShell()
         showChat()
-        if (modelFile().exists()) loadAiModel(modelFile())
+        if (modelFile().exists() && modelFile().length() > 200_000_000L) loadAiModel(modelFile()) else status.text = "●  MODEL NOT INSTALLED"
         if (prefs.getString("history", "").isNullOrBlank()) {
             appendMessage("Brian", "Hello! I'm Brian. I'm running in offline mode, so you can use me without an API key or internet connection. Try asking for the time, a calculation, or a phone action.")
         } else restoreChat()
@@ -86,7 +89,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         brand.addView(label("BRIAN", 12f, accent, true))
         brand.addView(label("Your pocket assistant", 21f, ink, true))
-        status = label("●  LOCAL AI  ·  NOT DOWNLOADED", 11f, Color.rgb(126, 220, 176), true)
+        status = label("●  CHECKING LOCAL AI…", 11f, Color.rgb(126, 220, 176), true)
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(status)
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -245,6 +248,21 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             } catch (e: Exception) { say("I couldn't change the flashlight: " + (e.message ?: "hardware error")) }
             return true
         }
+        if (q.startsWith("call ")) {
+            val contact = raw.trim().substringAfter(" ", "").trim()
+            if (contact.isBlank()) say("Who would you like to call?")
+            else try {
+                startActivity(Intent(Intent.ACTION_DIAL, android.net.Uri.parse("tel:" + android.net.Uri.encode(contact))))
+                say("Opening the dialer for $contact. You can review and place the call there.")
+            } catch (_: Exception) { say("I couldn't open the phone dialer.") }
+            return true
+        }
+        if (q.startsWith("set an alarm") || q.startsWith("set alarm")) {
+            val alarm = Intent(android.provider.AlarmClock.ACTION_SET_ALARM).putExtra(android.provider.AlarmClock.EXTRA_SKIP_UI, false)
+            try { startActivity(alarm); say("Opening the alarm screen so you can confirm the alarm time.") }
+            catch (_: Exception) { say("I couldn't open the alarm screen.") }
+            return true
+        }
         val panelIntent = when {
             q.contains("bluetooth") -> Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
             q.contains("wifi") || q.contains("wi-fi") || q.contains("internet settings") -> Intent(android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
@@ -274,6 +292,24 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         if (q.isEmpty()) return
         input.setText("")
         respond(q)
+    }
+
+    private fun buildDeviceContext(): String {
+        val now = SimpleDateFormat("EEEE, d MMMM yyyy, h:mm a", Locale.getDefault()).format(Date())
+        val battery = getSystemService(BATTERY_SERVICE) as BatteryManager
+        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+        val network = cm.activeNetwork
+        val caps = network?.let { cm.getNetworkCapabilities(it) }
+        val connection = when {
+            caps == null -> "offline or unavailable"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile data"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> "connected"
+        }
+        return "Local time: $now\nBattery: " + (if (level >= 0) "$level%" else "unknown") +
+            (if (battery.isCharging) " (charging)" else "") + "\nNetwork: $connection"
     }
 
     private fun modelFile(): File {
@@ -307,13 +343,15 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         }
                     }
                 }
-                val result = Llama.complete(
-                    model = model,
-                    prompt = history + "Assistant:",
-                    systemPrompt = "You are Brian, a warm, thoughtful, concise conversational AI assistant. Speak naturally in English. Answer the user's actual question directly. If you are unsure, say so. Do not claim to control the phone or access live information. Keep answers helpful and conversational.",
-                    maxTokens = 180
-                )
-                val reply = result.text.trim().ifBlank { "I couldn't form a response. Please try asking another way." }
+                val deviceContext = withContext(Dispatchers.IO) { buildDeviceContext() }
+                val reply = withContext(Dispatchers.Default) {
+                    Llama.complete(
+                        model = model,
+                        prompt = history + "Assistant:",
+                        systemPrompt = "You are Brian, a warm, thoughtful and concise on-device phone assistant. Speak naturally in English and answer directly. You may use the trusted device context below for questions about the phone's current time, battery and connectivity. It is a snapshot, not continuous monitoring. Never invent sensor readings, contacts, notifications or app contents. Never claim an action happened unless the Android action handler confirmed it. Ask a short clarification when an action is ambiguous. Keep answers useful and brief.\n\nDEVICE CONTEXT:\n" + deviceContext,
+                        maxTokens = 180
+                    ).text.trim().ifBlank { "I couldn't form a response. Please try asking another way." }
+                }
                 appendMessage("Brian", reply)
                 persist("Brian", reply)
                 status.text = "●  LOCAL AI  ·  READY"
@@ -416,6 +454,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                     config = LlamaConfig(contextSize = 1024, threads = 2, temperature = 0.7f, topP = 0.9f, topK = 40)
                 )
                 status.text = "●  LOCAL AI  ·  READY"
+                if (currentTab == "Chat") showChat()
                 Toast.makeText(this@MainActivity, "Brian's offline AI is ready.", Toast.LENGTH_SHORT).show()
             } catch (error: Exception) {
                 status.text = "●  MODEL LOAD FAILED"
