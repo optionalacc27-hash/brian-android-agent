@@ -344,7 +344,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
 
     private fun beginVoskListening() {
         try {
-            val rec = Recognizer(voskModel, 16000.0f)
+            val model = voskModel ?: return
+            val rec = Recognizer(model, 16000.0f)
             speechService = SpeechService(rec, 16000.0f).also { it.startListening(this) }
             status.text = "●  LISTENING · ENGLISH · OFFLINE"
         } catch (error: Exception) {
