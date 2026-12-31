@@ -1,6 +1,11 @@
 package com.brian.agent
 
 import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.camera2.CameraManager
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.app.Activity
 import android.graphics.Color
 import android.graphics.Typeface
@@ -30,7 +35,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Brian Alpha 0.7: native Android chat with on-device conversational AI. */
+/** Brian Alpha 0.9: native Android assistant with on-device conversational AI. */
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val navy = Color.rgb(13, 20, 39)
     private val panel = Color.rgb(25, 35, 59)
@@ -47,6 +52,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private var modelLoading = false
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var voiceReplies = true
+    private val speechRequestCode = 4101
     private var currentTab = "Chat"
     private val prefs by lazy { getSharedPreferences("brian_local", MODE_PRIVATE) }
 
@@ -150,9 +156,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             setPadding(dp(14), dp(12), dp(10), dp(12)); background = rounded(Color.TRANSPARENT)
             setOnEditorActionListener { _, action, _ -> if (action == EditorInfo.IME_ACTION_SEND) { sendMessage(); true } else false }
         }
+        val mic = actionButton("🎙", Color.rgb(57, 75, 112)) { startVoiceInput() }
         val send = actionButton("➤", Color.rgb(75, 101, 220)) { sendMessage() }
         composer.addView(input, LinearLayout.LayoutParams(0, dp(52), 1f))
-        composer.addView(send, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
+        composer.addView(mic, LinearLayout.LayoutParams(dp(46), dp(48)).apply { marginStart = dp(4) })
+        composer.addView(send, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(5) })
         content.addView(composer)
         if (::chatList.isInitialized) { restoreChat(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
     }
@@ -186,6 +194,81 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         for (i in 0 until a.length()) { val o = a.optJSONObject(i) ?: continue; appendMessage(o.optString("who"), o.optString("body")) }
     }
 
+
+    private fun startVoiceInput() {
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), speechRequestCode)
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            Toast.makeText(this, "Speech recognition is unavailable on this device.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault())
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Brian")
+        }
+        try { startActivityForResult(intent, speechRequestCode) }
+        catch (e: Exception) { Toast.makeText(this, "Could not start speech recognition.", Toast.LENGTH_LONG).show() }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == speechRequestCode && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) startVoiceInput()
+        else if (requestCode == speechRequestCode) Toast.makeText(this, "Microphone permission is required for voice input.", Toast.LENGTH_SHORT).show()
+    }
+
+    @Deprecated("Android speech recognition activity")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == speechRequestCode && resultCode == RESULT_OK) {
+            val spoken = data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()
+            if (!spoken.isNullOrBlank()) { input.setText(spoken); sendMessage() }
+        }
+    }
+
+    private fun phoneAction(raw: String): Boolean {
+        val q = raw.lowercase(Locale.ROOT).trim()
+        fun say(message: String) {
+            appendMessage("Brian", message); persist("Brian", message)
+            if (voiceReplies) tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "brian-action")
+        }
+        val turnOn = q.contains("turn on flashlight") || q.contains("flashlight on") || q.contains("torch on")
+        val turnOff = q.contains("turn off flashlight") || q.contains("flashlight off") || q.contains("torch off")
+        if (turnOn || turnOff) {
+            try {
+                val manager = getSystemService(CAMERA_SERVICE) as CameraManager
+                val id = manager.cameraIdList.firstOrNull { manager.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+                if (id == null) say("This phone has no available flashlight.")
+                else { manager.setTorchMode(id, turnOn); say(if (turnOn) "Flashlight turned on." else "Flashlight turned off.") }
+            } catch (e: Exception) { say("I couldn't change the flashlight: " + (e.message ?: "hardware error")) }
+            return true
+        }
+        val panelIntent = when {
+            q.contains("bluetooth") -> Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS)
+            q.contains("wifi") || q.contains("wi-fi") || q.contains("internet settings") -> Intent(android.provider.Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
+            q.contains("sound settings") || q.contains("volume settings") -> Intent(android.provider.Settings.ACTION_SOUND_SETTINGS)
+            q.contains("brightness settings") || q.contains("display settings") -> Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS)
+            else -> null
+        }
+        if (panelIntent != null) {
+            try { startActivity(panelIntent); say("Opening phone settings.") }
+            catch (_: Exception) { say("Android couldn't open those settings.") }
+            return true
+        }
+        val prefixes = listOf("open ", "launch ", "start ")
+        val prefix = prefixes.firstOrNull { q.startsWith(it) } ?: return false
+        val requested = q.removePrefix(prefix).removeSuffix(" app").trim()
+        val aliases = mapOf("whatsapp" to "com.whatsapp", "youtube" to "com.google.android.youtube", "chrome" to "com.android.chrome", "instagram" to "com.instagram.android", "facebook" to "com.facebook.katana", "gmail" to "com.google.android.gm", "maps" to "com.google.android.apps.maps", "google maps" to "com.google.android.apps.maps", "messages" to "com.google.android.apps.messaging", "telegram" to "org.telegram.messenger", "spotify" to "com.spotify.music", "settings" to "com.android.settings")
+        val pkg = aliases[requested]
+        val launch = if (pkg != null) packageManager.getLaunchIntentForPackage(pkg) else packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).firstOrNull { it.loadLabel(packageManager).toString().equals(requested, true) }?.activityInfo?.let { Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(it.packageName, it.name) }
+        if (launch == null) say("I couldn't find $requested. Check that the app is installed.")
+        else try { launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); startActivity(launch); say("Opening $requested.") }
+        catch (_: Exception) { say("Android didn't allow me to open $requested.") }
+        return true
+    }
+
     private fun sendMessage() {
         val q = input.text.toString().trim()
         if (q.isEmpty()) return
@@ -202,6 +285,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private fun respond(raw: String) {
         appendMessage("You", raw)
         persist("You", raw)
+        if (phoneAction(raw)) return
         val model = aiModel
         if (model == null) {
             appendMessage("Brian", "I need my offline AI brain before I can answer freely. Tap “Download AI model” above to install it once (about 271 MB).")
