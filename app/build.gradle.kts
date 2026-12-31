@@ -9,8 +9,8 @@ android {
         applicationId = "com.brian.agent"
         minSdk = 26
         targetSdk = 35
-        versionCode = 7
-        versionName = "0.7-alpha"
+        versionCode = 8
+        versionName = "0.8-alpha"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
