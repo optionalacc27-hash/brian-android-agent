@@ -15,11 +15,17 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.Settings
-import org.vosk.Model
-import org.vosk.Recognizer
-import org.vosk.android.RecognitionListener
-import org.vosk.android.SpeechService
-import org.vosk.android.StorageService
+import dev.ffmpegkit.llama.Llama
+import dev.ffmpegkit.llama.LlamaConfig
+import dev.ffmpegkit.llama.LlamaModel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.view.View
@@ -34,7 +40,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Brian Alpha 0.4: native, offline-first Android assistant. No WebView or API key gate. */
-class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListener {
+class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val navy = Color.rgb(13, 20, 39)
     private val panel = Color.rgb(25, 35, 59)
     private val accent = Color.rgb(119, 142, 255)
@@ -46,9 +52,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
     private lateinit var chatList: LinearLayout
     private lateinit var input: EditText
     private var tts: TextToSpeech? = null
-    private var voskModel: Model? = null
-    private var speechService: SpeechService? = null
-    private var voiceLoading = false
+    private var aiModel: LlamaModel? = null
+    private var modelLoading = false
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var voiceReplies = true
     private var currentTab = "Chat"
     private val prefs by lazy { getSharedPreferences("brian_local", MODE_PRIVATE) }
@@ -58,9 +64,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
         window.statusBarColor = navy
         window.navigationBarColor = navy
         tts = TextToSpeech(this, this)
-        org.vosk.LibVosk.setLogLevel(org.vosk.LogLevel.WARN)
         buildShell()
         showChat()
+        if (modelFile().exists()) loadAiModel(modelFile())
         if (prefs.getString("history", "").isNullOrBlank()) {
             appendMessage("Brian", "Hello! I'm Brian. I'm running in offline mode, so you can use me without an API key or internet connection. Try asking for the time, a calculation, or a phone action.")
         } else restoreChat()
@@ -83,7 +89,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
         val brand = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         brand.addView(label("BRIAN", 12f, accent, true))
         brand.addView(label("Your pocket assistant", 21f, ink, true))
-        status = label("●  OFFLINE MODE  ·  READY", 11f, Color.rgb(126, 220, 176), true)
+        status = label("●  LOCAL AI  ·  NOT DOWNLOADED", 11f, Color.rgb(126, 220, 176), true)
         header.addView(brand, LinearLayout.LayoutParams(0, -2, 1f))
         header.addView(status)
         content = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
@@ -134,6 +140,14 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
         }
         quick.addView(chips)
         content.addView(quick, LinearLayout.LayoutParams(-1, -2))
+        val aiSetup = TextView(this).apply {
+            text = if (aiModel != null) "✓  Offline AI is ready" else "↓  Download AI model · ~271 MB"
+            textSize = 13f; setTextColor(ink); gravity = Gravity.CENTER
+            background = rounded(if (aiModel != null) Color.rgb(35, 93, 73) else Color.rgb(66, 84, 153), 18)
+            setPadding(dp(14), dp(13), dp(14), dp(13))
+            setOnClickListener { if (aiModel == null) downloadAiModel() }
+        }
+        content.addView(aiSetup, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         val scroll = ScrollView(this).apply { isFillViewport = true }
         chatList = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(2), dp(10), dp(2), dp(10)) }
         scroll.addView(chatList)
@@ -145,10 +159,8 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
             setPadding(dp(14), dp(12), dp(10), dp(12)); background = rounded(Color.TRANSPARENT)
             setOnEditorActionListener { _, action, _ -> if (action == EditorInfo.IME_ACTION_SEND) { sendMessage(); true } else false }
         }
-        val mic = actionButton("🎙", accent) { startListening() }
         val send = actionButton("➤", Color.rgb(75, 101, 220)) { sendMessage() }
         composer.addView(input, LinearLayout.LayoutParams(0, dp(52), 1f))
-        composer.addView(mic, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
         composer.addView(send, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6) })
         content.addView(composer)
         if (::chatList.isInitialized) { restoreChat(); scroll.post { scroll.fullScroll(View.FOCUS_DOWN) } }
@@ -190,59 +202,127 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
         respond(q)
     }
 
-    private fun respond(raw: String) {
-        appendMessage("You", raw); persist("You", raw)
-        val reply = localBrain(raw)
-        appendMessage("Brian", reply); persist("Brian", reply)
-        status.text = "●  OFFLINE MODE  ·  READY"
-        if (voiceReplies) tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "brian-local")
+    private fun modelFile(): File {
+        val folder = File(getExternalFilesDir("models"), "brian")
+        if (!folder.exists()) folder.mkdirs()
+        return File(folder, "smollm2-360m-instruct-q4_k_m.gguf")
     }
 
-    /** Deterministic on-device baseline. This is not a large language model. */
-    private fun localBrain(raw: String): String {
-        val q = raw.lowercase(Locale.getDefault()).trim()
-        return when {
-            q.matches(Regex("^(hi|hello|hey)( brian)?[!. ]*$")) -> "Hey! I'm here. What would you like to do?"
-            q.contains("your name") || q.contains("who are you") -> "I'm Brian, your offline-first Android assistant. I can answer basic questions and help with supported phone actions."
-            q.contains("what can you do") || q == "help" || q == "commands" -> "Here are some things I can do offline:\n• Tell the time and date\n• Calculate expressions like 24 * 8 / 3\n• Open Android settings, Wi-Fi, Bluetooth, camera or dialer\n• Set an alarm\n• Search the web when you are online\n• Open installed apps by name\n• Save a quick note"
-            q.contains("what time") || q == "time" || q.contains("current time") -> "It's " + SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date()) + "."
-            q.contains("what date") || q.contains("today's date") || q == "date" || q.contains("what day") -> "Today is " + SimpleDateFormat("EEEE, d MMMM yyyy", Locale.getDefault()).format(Date()) + "."
-            q.startsWith("calculate ") || q.startsWith("what is ") && q.any { it.isDigit() } -> {
-                val expression = raw.substringAfter("calculate ", raw.substringAfter("what is ", "")).replace("×", "*").replace("÷", "/").trim()
-                calculate(expression) ?: "I can calculate simple expressions using +, -, *, / and parentheses. Try: calculate 12 * (4 + 2)."
+    private fun respond(raw: String) {
+        appendMessage("You", raw)
+        persist("You", raw)
+        val model = aiModel
+        if (model == null) {
+            appendMessage("Brian", "I need my offline AI brain before I can answer freely. Tap “Download AI model” above to install it once (about 271 MB).")
+            return
+        }
+        status.text = "●  THINKING LOCALLY"
+        input.isEnabled = false
+        appScope.launch {
+            try {
+                val history = withContext(Dispatchers.IO) {
+                    val items = try { JSONArray(prefs.getString("history", "[]")) } catch (_: Exception) { JSONArray() }
+                    val from = maxOf(0, items.length() - 10)
+                    buildString {
+                        for (i in from until items.length()) {
+                            val item = items.optJSONObject(i) ?: continue
+                            val who = item.optString("who")
+                            val body = item.optString("body")
+                            if (body.isNotBlank()) append(if (who == "You") "User: " else "Assistant: ").append(body).append("\n")
+                        }
+                    }
+                }
+                val result = Llama.complete(
+                    model = model,
+                    prompt = history + "Assistant:",
+                    systemPrompt = "You are Brian, a warm, thoughtful, concise conversational AI assistant. Speak naturally in English. Answer the user's actual question directly. If you are unsure, say so. Do not claim to control the phone or access live information. Keep answers helpful and conversational.",
+                    maxTokens = 180
+                )
+                val reply = result.text.trim().ifBlank { "I couldn't form a response. Please try asking another way." }
+                appendMessage("Brian", reply)
+                persist("Brian", reply)
+                status.text = "●  LOCAL AI  ·  READY"
+                if (voiceReplies) tts?.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "brian-local")
+            } catch (error: Exception) {
+                appendMessage("Brian", "I ran into a problem while generating that reply. You can try again. (" + (error.message ?: "unknown error") + ")")
+                status.text = "●  AI ERROR  ·  CHECK MODEL"
+            } finally {
+                input.isEnabled = true
             }
-            q.startsWith("open app ") -> openInstalledApp(raw.substringAfter("open app ").trim())
-            q.contains("battery") -> batterySummary()
-            q == "notes" || q.contains("show all notes") -> listNotes()
-            q.contains("copy my note") || q.contains("copy note") -> copyLatestNote()
-            q.contains("share my note") || q.contains("share note") -> shareLatestNote()
-            q.contains("open settings") || q == "settings" -> launch(Intent(Settings.ACTION_SETTINGS), "Opening Android settings.")
-            q.contains("open wi-fi") || q.contains("open wifi") || q.contains("wifi settings") -> launch(Intent(Settings.ACTION_WIFI_SETTINGS), "Opening Wi-Fi settings.")
-            q.contains("open bluetooth") || q.contains("bluetooth settings") -> launch(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), "Opening Bluetooth settings.")
-            q.contains("open camera") || q == "camera" -> launch(Intent("android.media.action.IMAGE_CAPTURE"), "Opening the camera.")
-            q.contains("open dialer") || q.contains("open phone") || q == "dialer" -> launch(Intent(Intent.ACTION_DIAL), "Opening the phone dialer.")
-            q.startsWith("set an alarm") || q.startsWith("set alarm") -> {
-                val h = Regex("(\\d{1,2})").find(q)?.groupValues?.get(1)?.toIntOrNull()
-                if (h == null || h !in 0..23) "Tell me the hour from 0 to 23, for example: set alarm for 7."
-                else { val i = Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h).putExtra(AlarmClock.EXTRA_MINUTES, 0).putExtra(AlarmClock.EXTRA_MESSAGE, "Alarm from Brian").putExtra(AlarmClock.EXTRA_SKIP_UI, false); launch(i, "Opening the alarm screen for $h:00.") }
-            }
-            q.startsWith("search ") || q.startsWith("search for ") -> {
-                val term = raw.substringAfter("search", "").trim().removePrefix("for").trim()
-                if (term.isBlank()) "What should I search for?" else launch(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(term))), "Opening a web search for $term. Internet access is needed for results.")
-            }
-            q.startsWith("open website ") -> {
-                val site = raw.substringAfter("open website ").trim()
-                if (site.isBlank()) "Tell me which website to open." else launch(Intent(Intent.ACTION_VIEW, Uri.parse(if (site.startsWith("http")) site else "https://$site")), "Opening $site.")
-            }
-            q.startsWith("note ") || q.startsWith("remember ") -> saveNote(raw.substringAfter(" ").trim())
-            q.contains("my note") || q.contains("show note") -> "Your latest note: " + (prefs.getString("last_note", null) ?: "You haven't saved a note yet.")
-            q.contains("thank") -> "You're welcome! I'm here whenever you need me."
-            q.contains("how are you") -> "Doing well and ready to help. I'm running locally on your phone."
-            q.contains("joke") -> "Why did the smartphone need glasses? It kept losing its contacts."
-            else -> "I'm still learning. I can work offline for built-in commands, calculations, notes and basic conversation. Say “help” to see what I can do. For open-ended knowledge and advanced reasoning, a local language model or an optional API connection can be added later."
         }
     }
 
+    private fun downloadAiModel() {
+        if (modelLoading) return
+        val file = modelFile()
+        if (file.exists() && file.length() > 200_000_000L) {
+            loadAiModel(file)
+            return
+        }
+        modelLoading = true
+        status.text = "●  DOWNLOADING AI MODEL"
+        Toast.makeText(this, "Downloading Brian's English AI model (~271 MB). Keep the app open and use Wi-Fi if possible.", Toast.LENGTH_LONG).show()
+        appScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    val part = File(file.parentFile, file.name + ".part")
+                    val connection = (URL("https://huggingface.co/tensorblock/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf").openConnection() as HttpURLConnection).apply {
+                        connectTimeout = 20000
+                        readTimeout = 60000
+                        instanceFollowRedirects = true
+                    }
+                    connection.connect()
+                    if (connection.responseCode !in 200..299) throw IllegalStateException("Model download returned HTTP " + connection.responseCode)
+                    val total = connection.contentLengthLong
+                    connection.inputStream.use { source ->
+                        part.outputStream().buffered().use { target ->
+                            val buffer = ByteArray(1024 * 128)
+                            var count: Int
+                            var received = 0L
+                            while (source.read(buffer).also { count = it } >= 0) {
+                                if (count == 0) continue
+                                target.write(buffer, 0, count)
+                                received += count
+                                if (total > 0) {
+                                    val percent = (received * 100 / total).toInt()
+                                    runOnUiThread { status.text = "●  DOWNLOADING AI  ·  " + percent + "%" }
+                                }
+                            }
+                        }
+                    }
+                    connection.disconnect()
+                    if (!part.renameTo(file)) throw IllegalStateException("Could not save downloaded model")
+                }
+                loadAiModel(file)
+            } catch (error: Exception) {
+                status.text = "●  MODEL DOWNLOAD FAILED"
+                Toast.makeText(this@MainActivity, "Model download failed: " + (error.message ?: "network error"), Toast.LENGTH_LONG).show()
+            } finally {
+                modelLoading = false
+            }
+        }
+    }
+
+    private fun loadAiModel(file: File) {
+        if (modelLoading) return
+        modelLoading = true
+        status.text = "●  LOADING LOCAL AI"
+        appScope.launch {
+            try {
+                aiModel = Llama.loadModel(
+                    modelPath = file.absolutePath,
+                    config = LlamaConfig(contextSize = 1024, threads = 2, temperature = 0.7f, topP = 0.9f, topK = 40)
+                )
+                status.text = "●  LOCAL AI  ·  READY"
+                Toast.makeText(this@MainActivity, "Brian's offline AI is ready.", Toast.LENGTH_SHORT).show()
+            } catch (error: Exception) {
+                status.text = "●  MODEL LOAD FAILED"
+                Toast.makeText(this@MainActivity, "Could not load AI model: " + (error.message ?: "unknown error"), Toast.LENGTH_LONG).show()
+            } finally {
+                modelLoading = false
+            }
+        }
+    }
 
     private fun saveNote(note: String): String {
         if (note.isBlank()) return "Tell me what you want me to save."
@@ -320,67 +400,6 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
         return try { startActivity(intent); message } catch (_: Exception) { "That action isn't available on this phone." }
     }
 
-    private fun startListening() {
-        if (speechService != null) {
-            speechService?.stop()
-            speechService?.shutdown()
-            speechService = null
-            status.text = "●  OFFLINE VOICE  ·  READY"
-            return
-        }
-        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 41)
-            return
-        }
-        if (voskModel != null) { beginVoskListening(); return }
-        if (voiceLoading) { Toast.makeText(this, "Preparing the offline English voice model…", Toast.LENGTH_SHORT).show(); return }
-        voiceLoading = true
-        status.text = "●  PREPARING OFFLINE VOICE MODEL"
-        StorageService.unpack(this, "model-en-us", "model-en-us",
-            { model -> runOnUiThread { voskModel = model; voiceLoading = false; beginVoskListening() } },
-            { error -> runOnUiThread { voiceLoading = false; status.text = "●  VOICE MODEL ERROR"; Toast.makeText(this, "Could not load English voice model: " + error.message, Toast.LENGTH_LONG).show() } }
-        )
-    }
-
-    private fun beginVoskListening() {
-        try {
-            val model = voskModel ?: return
-            val rec = Recognizer(model, 16000.0f)
-            speechService = SpeechService(rec, 16000.0f).also { it.startListening(this) }
-            status.text = "●  LISTENING · ENGLISH · OFFLINE"
-        } catch (error: Exception) {
-            status.text = "●  OFFLINE VOICE  ·  READY"
-            Toast.makeText(this, "Voice could not start: " + error.message, Toast.LENGTH_LONG).show()
-        }
-    }
-
-    override fun onResult(hypothesis: String) {}
-    override fun onPartialResult(hypothesis: String) {
-        val words = try { JSONObject(hypothesis).optString("partial") } catch (_: Exception) { "" }
-        if (words.isNotBlank()) status.text = "●  HEARING: " + words.take(42)
-    }
-    override fun onFinalResult(hypothesis: String) {
-        val words = try { JSONObject(hypothesis).optString("text") } catch (_: Exception) { "" }
-        speechService?.stop()
-        speechService?.shutdown()
-        speechService = null
-        status.text = "●  OFFLINE VOICE  ·  READY"
-        if (words.isNotBlank()) respond(words)
-        else Toast.makeText(this, "I didn't catch that. Tap the microphone and try again.", Toast.LENGTH_SHORT).show()
-    }
-    override fun onError(exception: Exception) {
-        speechService?.shutdown()
-        speechService = null
-        status.text = "●  OFFLINE VOICE  ·  READY"
-        Toast.makeText(this, "Voice recognition error: " + exception.message, Toast.LENGTH_LONG).show()
-    }
-    override fun onTimeout() {
-        speechService?.stop()
-        speechService?.shutdown()
-        speechService = null
-        status.text = "●  OFFLINE VOICE  ·  READY"
-    }
-
     private fun showTools() {
         clearContent()
         content.addView(label("QUICK ACTIONS", 12f, accent, true))
@@ -448,7 +467,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
         val clear = settingCard("Clear conversation", "Remove saved chat history from this device.")
         clear.setOnClickListener { prefs.edit().remove("history").apply(); Toast.makeText(this, "Conversation cleared", Toast.LENGTH_SHORT).show(); currentTab = "Chat"; showChat() }
         content.addView(clear, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        val about = settingCard("About Brian", "Alpha 0.6 · Native Android UI\nOffline English speech recognition (Vosk)\nSpoken replies use Android Text-to-Speech.")
+        val about = settingCard("About Brian", "Alpha 0.7 · On-device conversational AI\nSmolLM2 360M Instruct · Q4_K_M\nNo API key · Runs locally on this device.")
         content.addView(about, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
     }
 
@@ -458,5 +477,5 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener, RecognitionListene
     }
 
     override fun onInit(code: Int) { if (code == TextToSpeech.SUCCESS) tts?.language = Locale.getDefault() }
-    override fun onDestroy() { speechService?.stop(); speechService?.shutdown(); voskModel?.close(); tts?.shutdown(); super.onDestroy() }
+    override fun onDestroy() { aiModel?.let { Llama.releaseModel(it) }; tts?.shutdown(); super.onDestroy() }
 }
