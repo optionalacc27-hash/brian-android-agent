@@ -4,6 +4,9 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.os.BatteryManager
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
@@ -190,6 +193,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val expression = raw.substringAfter("calculate ", raw.substringAfter("what is ", "")).replace("×", "*").replace("÷", "/").trim()
                 calculate(expression) ?: "I can calculate simple expressions using +, -, *, / and parentheses. Try: calculate 12 * (4 + 2)."
             }
+            q.startsWith("open app ") -> openInstalledApp(raw.substringAfter("open app ").trim())
+            q.contains("battery") -> batterySummary()
+            q == "notes" || q.contains("show all notes") -> listNotes()
+            q.contains("copy my note") || q.contains("copy note") -> copyLatestNote()
+            q.contains("share my note") || q.contains("share note") -> shareLatestNote()
             q.contains("open settings") || q == "settings" -> launch(Intent(Settings.ACTION_SETTINGS), "Opening Android settings.")
             q.contains("open wi-fi") || q.contains("open wifi") || q.contains("wifi settings") -> launch(Intent(Settings.ACTION_WIFI_SETTINGS), "Opening Wi-Fi settings.")
             q.contains("open bluetooth") || q.contains("bluetooth settings") -> launch(Intent(Settings.ACTION_BLUETOOTH_SETTINGS), "Opening Bluetooth settings.")
@@ -208,18 +216,67 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                 val site = raw.substringAfter("open website ").trim()
                 if (site.isBlank()) "Tell me which website to open." else launch(Intent(Intent.ACTION_VIEW, Uri.parse(if (site.startsWith("http")) site else "https://$site")), "Opening $site.")
             }
-            q.startsWith("note ") || q.startsWith("remember ") -> {
-                val note = raw.substringAfter(" ").trim()
-                prefs.edit().putString("last_note", note).apply()
-                "Saved your note on this phone: “$note”"
-            }
+            q.startsWith("note ") || q.startsWith("remember ") -> saveNote(raw.substringAfter(" ").trim())
             q.contains("my note") || q.contains("show note") -> "Your latest note: " + (prefs.getString("last_note", null) ?: "You haven't saved a note yet.")
             q.contains("thank") -> "You're welcome! I'm here whenever you need me."
             q.contains("how are you") -> "Doing well and ready to help. I'm running locally on your phone."
             q.contains("joke") -> "Why did the smartphone need glasses? It kept losing its contacts."
-            q.contains("battery") -> "You can check battery level and usage in Android Settings → Battery."
             else -> "I'm still learning. I can work offline for built-in commands, calculations, notes and basic conversation. Say “help” to see what I can do. For open-ended knowledge and advanced reasoning, a local language model or an optional API connection can be added later."
         }
+    }
+
+
+    private fun saveNote(note: String): String {
+        if (note.isBlank()) return "Tell me what you want me to save."
+        val notes = try { JSONArray(prefs.getString("notes", "[]")) } catch (_: Exception) { JSONArray() }
+        notes.put(JSONObject().put("text", note).put("savedAt", System.currentTimeMillis()))
+        while (notes.length() > 100) notes.remove(0)
+        prefs.edit().putString("notes", notes.toString()).putString("last_note", note).apply()
+        return "Saved note #${notes.length()}. You can say “notes” to view all saved notes."
+    }
+
+    private fun listNotes(): String {
+        val notes = try { JSONArray(prefs.getString("notes", "[]")) } catch (_: Exception) { JSONArray() }
+        if (notes.length() == 0) return "You haven't saved any notes yet. Say “note buy groceries” to save one."
+        return buildString {
+            append("Your saved notes (latest first):")
+            for (i in notes.length() - 1 downTo maxOf(0, notes.length() - 12)) {
+                append("\\n").append(notes.length() - i).append(". ").append(notes.optJSONObject(i)?.optString("text").orEmpty())
+            }
+        }
+    }
+
+    private fun copyLatestNote(): String {
+        val note = prefs.getString("last_note", null) ?: return "There isn't a note to copy yet."
+        val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText("Brian note", note))
+        return "Copied your latest note to the clipboard."
+    }
+
+    private fun shareLatestNote(): String {
+        val note = prefs.getString("last_note", null) ?: return "There isn't a note to share yet."
+        val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, note)
+        return launch(Intent.createChooser(share, "Share note"), "Opening the Android share sheet.")
+    }
+
+    private fun batterySummary(): String {
+        val manager = getSystemService(BATTERY_SERVICE) as BatteryManager
+        val level = manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val statusIntent = registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        val plugged = statusIntent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0
+        val charging = if (plugged != 0) "and the phone is connected to power" else "and the phone is not charging"
+        return if (level in 0..100) "Battery is at $level% $charging." else "Open Android Settings → Battery to check battery details."
+    }
+
+    private fun openInstalledApp(name: String): String {
+        if (name.isBlank()) return "Tell me the app name, for example: open app YouTube."
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val matches = packageManager.queryIntentActivities(intent, 0)
+        val match = matches.firstOrNull { it.loadLabel(packageManager).toString().equals(name, true) }
+            ?: matches.firstOrNull { it.loadLabel(packageManager).toString().contains(name, true) }
+        val launchIntent = match?.activityInfo?.let { packageManager.getLaunchIntentForPackage(it.packageName) }
+            ?: return "I couldn't find an installed app matching “$name”. Check the spelling or open it from your app drawer."
+        return launch(launchIntent, "Opening ${match.loadLabel(packageManager)}.")
     }
 
     private fun calculate(expr: String): String? {
@@ -290,7 +347,11 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             Triple("Camera", "Open the camera app", "camera"),
             Triple("Phone dialer", "Open the dial pad", "phone"),
             Triple("Set an alarm", "Create an alarm on this device", "alarm"),
-            Triple("Quick note", "Save a note locally", "note")
+            Triple("Quick note", "Save a note locally", "note"),
+            Triple("My notes", "Browse saved notes", "notes"),
+            Triple("Installed apps", "Launch an app by name", "apps"),
+            Triple("Battery status", "Check battery percentage", "battery"),
+            Triple("Share latest note", "Send a saved note to another app", "share")
         )
         actions.chunked(2).forEach { pair ->
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -306,6 +367,10 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
                         "phone" -> respond("open dialer")
                         "alarm" -> askInput("Set alarm", "Enter hour (0–23), e.g. 7") { respond("set alarm for $it") }
                         "note" -> askInput("Quick note", "What should I save?") { respond("note $it") }
+                        "notes" -> { currentTab = "Chat"; showChat(); respond("notes") }
+                        "apps" -> askInput("Open installed app", "Enter the app name") { respond("open app $it") }
+                        "battery" -> { currentTab = "Chat"; showChat(); respond("battery") }
+                        "share" -> { currentTab = "Chat"; showChat(); respond("share note") }
                     } }
                 }
                 row.addView(card, LinearLayout.LayoutParams(0, dp(112), 1f).apply { marginEnd = dp(8); bottomMargin = dp(8) })
