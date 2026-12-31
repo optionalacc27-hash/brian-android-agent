@@ -12,12 +12,15 @@ android {
         versionCode = 6
         versionName = "0.6-alpha"
     }
-    dependencies { implementation("com.alphacephei:vosk-android:0.3.47") }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
 }
+dependencies {
+    implementation("com.alphacephei:vosk-android:0.3.47")
+}
+
 kotlin {
     jvmToolchain(17)
 }
