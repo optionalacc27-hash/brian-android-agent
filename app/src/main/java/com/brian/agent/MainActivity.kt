@@ -257,32 +257,58 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             try {
                 withContext(Dispatchers.IO) {
                     val part = File(file.parentFile, file.name + ".part")
-                    val connection = (URL("https://huggingface.co/tensorblock/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf").openConnection() as HttpURLConnection).apply {
-                        connectTimeout = 20000
-                        readTimeout = 60000
-                        instanceFollowRedirects = true
-                    }
-                    connection.connect()
-                    if (connection.responseCode !in 200..299) throw IllegalStateException("Model download returned HTTP " + connection.responseCode)
-                    val total = connection.contentLengthLong
-                    connection.inputStream.use { source ->
-                        part.outputStream().buffered().use { target ->
-                            val buffer = ByteArray(1024 * 128)
-                            var count: Int
-                            var received = 0L
-                            while (source.read(buffer).also { count = it } >= 0) {
-                                if (count == 0) continue
-                                target.write(buffer, 0, count)
-                                received += count
-                                if (total > 0) {
-                                    val percent = (received * 100 / total).toInt()
-                                    runOnUiThread { status.text = "●  DOWNLOADING AI  ·  " + percent + "%" }
+                    val modelUrls = listOf(
+                        "https://huggingface.co/tensorblock/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf?download=true",
+                        "https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf?download=true"
+                    )
+                    var downloaded = false
+                    var lastDownloadError = "No model source available"
+                    for (modelUrl in modelUrls) {
+                        val connection = (URL(modelUrl).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 30000
+                            readTimeout = 120000
+                            instanceFollowRedirects = true
+                            setRequestProperty("User-Agent", "Brian-Android-Agent/0.8")
+                            setRequestProperty("Accept", "application/octet-stream")
+                        }
+                        try {
+                            connection.connect()
+                            if (connection.responseCode !in 200..299) {
+                                lastDownloadError = "Model source returned HTTP " + connection.responseCode
+                                part.delete()
+                                continue
+                            }
+                            val total = connection.contentLengthLong
+                            connection.inputStream.use { source ->
+                                part.outputStream().buffered().use { target ->
+                                    val buffer = ByteArray(1024 * 128)
+                                    var received = 0L
+                                    while (true) {
+                                        val count = source.read(buffer)
+                                        if (count < 0) break
+                                        if (count == 0) continue
+                                        target.write(buffer, 0, count)
+                                        received += count
+                                        if (total > 0) {
+                                            val percent = (received * 100 / total).toInt()
+                                            runOnUiThread { status.text = "●  DOWNLOADING AI  ·  " + percent + "%" }
+                                        }
+                                    }
                                 }
                             }
+                            if (part.length() < 200_000_000L) {
+                                lastDownloadError = "Downloaded file is incomplete (" + part.length() + " bytes)"
+                                part.delete()
+                                continue
+                            }
+                            if (!part.renameTo(file)) throw IllegalStateException("Could not save downloaded model")
+                            downloaded = true
+                            break
+                        } finally {
+                            connection.disconnect()
                         }
                     }
-                    connection.disconnect()
-                    if (!part.renameTo(file)) throw IllegalStateException("Could not save downloaded model")
+                    if (!downloaded) throw IllegalStateException(lastDownloadError)
                 }
                 modelLoading = false
                 loadAiModel(file)
