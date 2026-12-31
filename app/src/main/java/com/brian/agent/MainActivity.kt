@@ -257,9 +257,9 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             try {
                 withContext(Dispatchers.IO) {
                     val part = File(file.parentFile, file.name + ".part")
+                    // Pin to a commit where Hugging Face lists this exact 271 MB file.
                     val modelUrls = listOf(
-                        "https://huggingface.co/tensorblock/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf?download=true",
-                        "https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/main/SmolLM2-360M-Instruct-Q4_K_M.gguf?download=true"
+                        "https://huggingface.co/bartowski/SmolLM2-360M-Instruct-GGUF/resolve/ddde4293f6050e8b81cca2ea2438c2fe444a0d5b/SmolLM2-360M-Instruct-Q4_K_M.gguf"
                     )
                     var downloaded = false
                     var lastDownloadError = "No model source available"
@@ -357,7 +357,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val clear = settingCard("Clear conversation", "Remove saved chat history from this device.")
         clear.setOnClickListener { prefs.edit().remove("history").apply(); Toast.makeText(this, "Conversation cleared", Toast.LENGTH_SHORT).show(); currentTab = "Chat"; showChat() }
         content.addView(clear, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        val about = settingCard("About Brian", "Alpha 0.7 · On-device conversational AI\nSmolLM2 360M Instruct · Q4_K_M\nNo API key · Runs locally on this device.")
+        val about = settingCard("About Brian", "Alpha 0.8 · On-device conversational AI\nSmolLM2 360M Instruct · Q4_K_M\nNo API key · Runs locally on this device.")
         content.addView(about, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
     }
 
