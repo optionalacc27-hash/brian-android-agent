@@ -20,11 +20,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.9"
+      - name: Bundle offline English speech model
+        run: |
+          mkdir -p app/src/main/assets
+          curl -L --fail --retry 3 -o /tmp/vosk-model.zip https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip
+          unzip -q /tmp/vosk-model.zip -d /tmp
+          mv /tmp/vosk-model-small-en-us-0.15 app/src/main/assets/model-en-us
+          rm /tmp/vosk-model.zip
       - name: Build debug APK
         run: gradle assembleDebug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: brian-alpha-debug-apk
+          name: brian-alpha-0.6-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 14
