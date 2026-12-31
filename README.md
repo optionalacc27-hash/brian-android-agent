@@ -1,15 +1,21 @@
-# Brian — Android Personal AI Agent
+# Brian — Offline-first Android Assistant
 
-Brian Alpha 0.1 is a starter Android project intended for a low-resource Android phone.
+Brian Alpha 0.4 is a native Android app built with Kotlin and Android's standard UI widgets. It does not use a WebView and does not require an API key to start.
 
-## Included
-- A simple Brian home screen
-- Tap-to-listen speech recognition using the Android speech service
-- Text input
-- A GitHub Actions workflow that builds a debug APK and stores it as an artifact
+## Offline baseline
+- Local greeting and assistant/help responses
+- Current time and date
+- Basic arithmetic with parentheses
+- Quick notes saved on-device
+- Launch Android Settings, Wi-Fi, Bluetooth, camera and phone dialer
+- Open the system alarm screen
+- Chat history stored locally on the device
+- Optional Android speech recognition and text-to-speech
 
-## Not included yet
-This is **not yet the complete AI agent**. It does not yet connect to an AI provider, run a wake word in the background, control other apps, read the screen, or fill forms. Those features need later implementation and testing, with Android permissions and platform restrictions respected.
+## Important limitations
+The offline baseline is a lightweight command and intent handler, not a generative large language model. It cannot answer arbitrary factual questions like a full AI model. Speech recognition may rely on an installed Android speech service and may need network access depending on the device. Web search requires connectivity. Some actions depend on installed system apps and Android permissions.
+
+A future release can optionally bundle a compact on-device language model, subject to device storage, RAM, CPU and battery constraints. An API provider can remain optional, never a startup requirement.
 
 ## Build
-The workflow runs on pushes to main. Download the `brian-alpha-debug-apk` artifact from a completed workflow run.
+Pushes to `main` trigger the GitHub Actions Android build. Download the `brian-alpha-debug-apk` artifact from the completed run.
