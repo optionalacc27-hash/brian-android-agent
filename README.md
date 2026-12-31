@@ -20,3 +20,10 @@ A future release can optionally bundle a compact on-device language model, subje
 
 ## Build
 Pushes to `main` trigger the GitHub Actions Android build. Download the `brian-alpha-debug-apk` artifact from the completed run.
+
+
+## Alpha 0.6 voice build
+- Redesigned native conversation home with a welcome panel and quick prompt chips.
+- Offline English speech recognition powered by Vosk small English model, bundled into the APK by CI.
+- Spoken replies use Android Text-to-Speech.
+- The English speech model is included in the APK, so voice recognition works after installation without downloading a model separately.
