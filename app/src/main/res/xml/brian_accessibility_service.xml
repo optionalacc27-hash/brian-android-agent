@@ -5,5 +5,5 @@
     android:accessibilityFlags="flagDefault|flagRetrieveInteractiveWindows|flagReportViewIds"
     android:canPerformGestures="true"
     android:canRetrieveWindowContent="true"
-    android:description="Brian can read visible screen labels and perform user-requested taps, text entry and swipes."
+    android:description="@string/brian_accessibility_description"
     android:notificationTimeout="100" />
