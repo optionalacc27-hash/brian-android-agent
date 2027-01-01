@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="brian_accessibility_description">Brian can read visible screen labels and perform user-requested taps, text entry and swipes.</string>
+</resources>
