@@ -1,22 +1,21 @@
-# Brian — On-device conversational AI for Android
+# Brian — Android personal assistant
 
-Brian is a native Kotlin Android chat app. Its primary purpose is natural English conversation powered by a language model running locally on the phone. No API key or cloud inference service is required.
+Brian is a native Kotlin Android app. Alpha 1.1 keeps the lightweight on-device SmolLM2 360M chat baseline and adds direct answers for time, battery and connectivity, plus more app-launch shortcuts.
 
-## Alpha 0.7 model
+## Current capabilities
+- On-device SmolLM2 360M Instruct GGUF Q4_K_M inference (downloaded on first use; approximately 271 MB).
+- Text chat, tap-to-dictate using Android speech recognition, and spoken replies using Android Text-to-Speech.
+- Local conversation history.
+- Phone shortcuts: launch supported apps, open the dialer for review, open the alarm UI, flashlight, and selected Android settings panels.
+- Direct device answers for local time, battery level/charging state, and internet connectivity.
 
-- Runtime: llama.cpp Android (CPU/ARM NEON).
-- Model: SmolLM2 360M Instruct, GGUF Q4_K_M (approximately 271 MB).
-- Model download: first-run, from Hugging Face, stored in app-private storage. It is downloaded once and reused.
-- Initial inference configuration: 1,024-token context, two CPU threads, up to 180 generated tokens.
-- Chat history: last messages are stored locally and supplied as context.
-- Spoken replies: Android Text-to-Speech can read generated answers aloud.
+## Important limitations
+This is still an early assistant, not a full autonomous phone agent. It does not currently implement a wake phrase, always-on/background listening, speaker verification, Android Accessibility screen control, notification reading/replies, cloud AI, general multi-step task planning, or task recovery. App launch shortcuts depend on the app being installed and visible to Android.
 
-The APK contains the Android app and inference runtime; the language model is downloaded separately on first setup to avoid shipping a very large APK. The first model download needs internet access. After it is installed, text generation works offline.
+The local 360M model is intentionally small. It is not comparable to a modern cloud model for reasoning or factual knowledge. No API key or cloud inference is used by this build.
 
 ## Device expectations
-
-This is a conservative first model for a 4 GB RAM phone, not a claim that every device will run it smoothly. Generation speed, available memory, and thermal behavior depend on the phone's processor and Android background load. The model is small and its reasoning and factual knowledge are limited compared with larger models.
+The model is approximately 271 MB on disk. Runtime memory use is higher and performance depends on the phone CPU, RAM, thermal state and Android background load. Real-device performance and battery use must be measured on the target phone.
 
 ## Build
-
-Pushes to main trigger the GitHub Actions Android build. Download the brian-alpha-0.7-debug-apk artifact from the completed workflow run.
+Pushes to main trigger the GitHub Actions Android build. Download the debug APK artifact from the completed workflow run.
