@@ -1,21 +1,24 @@
 # Brian — Android personal assistant
 
-Brian is a native Kotlin Android app. Alpha 1.1 keeps the lightweight on-device SmolLM2 360M chat baseline and adds direct answers for time, battery and connectivity, plus more app-launch shortcuts.
+Brian 1.2 Agent Preview adds an opt-in Android Accessibility Service bridge to the existing lightweight assistant. It is an early foundation for screen-aware phone actions, not yet a complete autonomous agent.
 
-## Current capabilities
-- On-device SmolLM2 360M Instruct GGUF Q4_K_M inference (downloaded on first use; approximately 271 MB).
-- Text chat, tap-to-dictate using Android speech recognition, and spoken replies using Android Text-to-Speech.
-- Local conversation history.
-- Phone shortcuts: launch supported apps, open the dialer for review, open the alarm UI, flashlight, and selected Android settings panels.
-- Direct device answers for local time, battery level/charging state, and internet connectivity.
+## Current app
+- Local SmolLM2 360M GGUF inference, downloaded on first use.
+- Text chat, tap-to-dictate and spoken replies.
+- Local conversation history and basic phone shortcuts.
+- New optional Accessibility bridge: exposes visible screen labels and callable click-by-label, text-entry and swipe operations to in-app code.
+
+## Enable phone control
+Open Android Settings → Accessibility → Installed apps/Downloaded apps → Brian phone control and enable it. Android requires the user to enable this service manually. Disable it any time in the same screen.
 
 ## Important limitations
-This is still an early assistant, not a full autonomous phone agent. It does not currently implement a wake phrase, always-on/background listening, speaker verification, Android Accessibility screen control, notification reading/replies, cloud AI, general multi-step task planning, or task recovery. App launch shortcuts depend on the app being installed and visible to Android.
+- This preview does not yet connect the language model to the Accessibility bridge as an agent tool loop.
+- No wake phrase, background microphone, speaker verification, cloud reasoning, notification access, or automatic multi-step task recovery.
+- Accessibility behaviour varies by app and Android version. Sensitive actions must be explicitly confirmed before future automation is connected.
+- The small local model is not comparable to a modern cloud reasoning model. Real-device speed, reliability and battery use are not yet measured.
 
-The local 360M model is intentionally small. It is not comparable to a modern cloud model for reasoning or factual knowledge. No API key or cloud inference is used by this build.
-
-## Device expectations
-The model is approximately 271 MB on disk. Runtime memory use is higher and performance depends on the phone CPU, RAM, thermal state and Android background load. Real-device performance and battery use must be measured on the target phone.
+## Open-source notices
+The Accessibility bridge is an original minimal implementation informed by the Apache-2.0 MiniSkydive project. No MiniSkydive source file is copied into this preview. See upstream: https://github.com/MiG-NJU/MiniSkydive
 
 ## Build
-Pushes to main trigger the GitHub Actions Android build. Download the debug APK artifact from the completed workflow run.
+Pushes to main trigger GitHub Actions. Download the debug APK from the completed workflow run.
