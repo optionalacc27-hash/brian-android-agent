@@ -38,7 +38,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
-/** Brian Alpha 0.9: native Android assistant with on-device conversational AI. */
+/** Brian Alpha 1.1: local assistant with on-device conversational AI. */
 class MainActivity : Activity(), TextToSpeech.OnInitListener {
     private val navy = Color.rgb(13, 20, 39)
     private val panel = Color.rgb(25, 35, 59)
@@ -237,6 +237,33 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
             appendMessage("Brian", message); persist("Brian", message)
             if (voiceReplies) tts?.speak(message, TextToSpeech.QUEUE_FLUSH, null, "brian-action")
         }
+
+        // Fast deterministic answers for common device questions.
+        if (q == "time" || q == "what time is it" || q == "tell me the time" || q == "current time") {
+            val now = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date())
+            say("The time is $now.")
+            return true
+        }
+        if (q.contains("battery") && (q.contains("how") || q.contains("what") || q == "battery")) {
+            val battery = getSystemService(BATTERY_SERVICE) as BatteryManager
+            val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            val charging = if (battery.isCharging) " and charging" else ""
+            say(if (level >= 0) "Your battery is at $level percent$charging." else "I cannot read the battery level right now.")
+            return true
+        }
+        if (q.contains("internet") || q.contains("network status") || q.contains("am i online")) {
+            val cm = getSystemService(CONNECTIVITY_SERVICE) as ConnectivityManager
+            val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            val connected = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+            val kind = when {
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true -> "Wi-Fi"
+                caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "mobile data"
+                connected -> "a network"
+                else -> "no internet connection"
+            }
+            say(if (connected) "You are connected through $kind." else "It looks like you are offline.")
+            return true
+        }
         val turnOn = q.contains("turn on flashlight") || q.contains("flashlight on") || q.contains("torch on")
         val turnOff = q.contains("turn off flashlight") || q.contains("flashlight off") || q.contains("torch off")
         if (turnOn || turnOff) {
@@ -278,7 +305,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val prefixes = listOf("open ", "launch ", "start ")
         val prefix = prefixes.firstOrNull { q.startsWith(it) } ?: return false
         val requested = q.removePrefix(prefix).removeSuffix(" app").trim()
-        val aliases = mapOf("whatsapp" to "com.whatsapp", "youtube" to "com.google.android.youtube", "chrome" to "com.android.chrome", "instagram" to "com.instagram.android", "facebook" to "com.facebook.katana", "gmail" to "com.google.android.gm", "maps" to "com.google.android.apps.maps", "google maps" to "com.google.android.apps.maps", "messages" to "com.google.android.apps.messaging", "telegram" to "org.telegram.messenger", "spotify" to "com.spotify.music", "settings" to "com.android.settings")
+        val aliases = mapOf("whatsapp" to "com.whatsapp", "youtube" to "com.google.android.youtube", "chrome" to "com.android.chrome", "instagram" to "com.instagram.android", "facebook" to "com.facebook.katana", "gmail" to "com.google.android.gm", "maps" to "com.google.android.apps.maps", "google maps" to "com.google.android.apps.maps", "messages" to "com.google.android.apps.messaging", "telegram" to "org.telegram.messenger", "spotify" to "com.spotify.music", "settings" to "com.android.settings", "play store" to "com.android.vending", "clock" to "com.google.android.deskclock", "photos" to "com.google.android.apps.photos")
         val pkg = aliases[requested]
         val launch = if (pkg != null) packageManager.getLaunchIntentForPackage(pkg) else packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0).firstOrNull { it.loadLabel(packageManager).toString().equals(requested, true) }?.activityInfo?.let { Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(it.packageName, it.name) }
         if (launch == null) say("I couldn't find $requested. Check that the app is installed.")
@@ -480,7 +507,7 @@ class MainActivity : Activity(), TextToSpeech.OnInitListener {
         val clear = settingCard("Clear conversation", "Remove saved chat history from this device.")
         clear.setOnClickListener { prefs.edit().remove("history").apply(); Toast.makeText(this, "Conversation cleared", Toast.LENGTH_SHORT).show(); currentTab = "Chat"; showChat() }
         content.addView(clear, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
-        val about = settingCard("About Brian", "Alpha 0.8 · On-device conversational AI\nSmolLM2 360M Instruct · Q4_K_M\nNo API key · Runs locally on this device.")
+        val about = settingCard("About Brian", "Alpha 1.1 · On-device conversational AI\nSmolLM2 360M Instruct · Q4_K_M\nNo API key · Runs locally on this device.")
         content.addView(about, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(10) })
     }
 
